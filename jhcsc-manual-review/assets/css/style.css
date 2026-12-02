@@ -25,7 +25,7 @@ hr{border:0;border-top:1px solid var(--line);margin:18px 0}
 .brand{display:flex;align-items:center;gap:12px;color:#fff;text-decoration:none}
 .brand strong{display:block;font-size:1.05rem} .brand small{display:block;opacity:.8;font-size:.78rem}
 .brand-mark{width:42px;height:42px;border-radius:10px;background:var(--gold);color:#fff;font-weight:800;display:grid;place-items:center}
-.brand-logo{width:42px;height:42px;border-radius:8px;object-fit:contain;background:#fff}
+.brand-logo{width:46px;height:46px;object-fit:contain}
 .who{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .who-name{font-weight:600}
 .nav{display:flex;gap:4px;overflow-x:auto;padding-bottom:0}
