@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Admin | JHCSC Manual Review</title>
+<link rel="stylesheet" href="assets/css/style.css">
+</head>
+<body>
+<div id="app-header"></div>
+<main id="main" class="container"></main>
+<div id="app-footer"></div>
+<script src="assets/js/config.js"></script>
+<script src="assets/js/app.js"></script>
+<script>
+(async function () {
+  const A = MR2App, esc = A.esc;
+  await A.mount({page: 'admin', roles: ['ADMIN', 'CHAIR']});
+  const main = document.getElementById('main');
+  const isAdmin = () => A.data.role === 'ADMIN';
+  const TABS = [
+    ['access', 'Access requests', false], ['manuals', 'Manuals', true], ['reviewers', 'Reviewers', true],
+    ['erp', 'ERP handoff', true], ['reports', 'Reports', true], ['settings', 'Settings', true], ['audit', 'Audit log', true]
+  ];
+  const SCOPES = ['School or unit', 'Cross-unit or cross-campus', 'Institution-wide'];
+  let auditFilter = '';
+
+  const visibleTabs = () => TABS.filter(t => !t[2] || isAdmin());
+  function currentTab() {
+    const h = location.hash.replace('#', ''), v = visibleTabs();
+    return (v.find(t => t[0] === h) || v[0])[0];
+  }
+  const openCount = id => A.data.issues.filter(i => i.Status !== 'Archived' &&
+    (i['Review ID'] === id || String(i['Linked Review IDs'] || '').split(',').map(x => x.trim()).includes(id))).length;
+  const field = (label, html, hint) => '<div class="field"><label>' + label + (hint ? '<span class="hint">' + hint + '</span>' : '') + '</label>' + html + '</div>';
+
+  function render() {
+    const tab = currentTab(), d = A.data;
+    let html = '<div class="page-head"><h1>' + (isAdmin() ? 'Administration' : 'Access requests') + '</h1><p>' +
+      (isAdmin() ? 'Manage manuals, reviewers, ERP handoff, reports and settings.' : 'Review requests from people who want to become external reviewers.') + '</p></div>';
+    html += '<div class="tabs" role="tablist">' + visibleTabs().map(t =>
+      '<button class="tab' + (t[0] === tab ? ' active' : '') + '" role="tab" aria-selected="' + (t[0] === tab) + '" data-tab="' + t[0] + '">' + t[1] +
+      (t[0] === 'access' && d.accessRequests.some(r => r.Status === 'Pending') ? ' (' + d.accessRequests.filter(r => r.Status === 'Pending').length + ')' : '') + '</button>').join('') + '</div>';
+    html += '<section role="tabpanel">' + ({access: tabAccess, manuals: tabManuals, reviewers: tabReviewers, erp: tabErp, reports: tabReports, settings: tabSettings, audit: tabAudit}[tab])() + '</section>';
+    main.innerHTML = html;
+    A.$$('.tab', main).forEach(b => b.onclick = () => { location.hash = b.dataset.tab; });
+    bind(tab);
+  }
+  window.addEventListener('hashchange', render);
+
+  /* ---------- Access requests ---------- */
+  function tabAccess() {
+    const rows = A.data.accessRequests.slice().sort((a, b) => (a.Status === 'Pending' ? 0 : 1) - (b.Status === 'Pending' ? 0 : 1) || String(b.Submitted).localeCompare(String(a.Submitted)));
+    let h = '<div class="notice info">Approving a request assigns the person to the chosen manuals as an ITWG reviewer. The Chair must give approved reviewers the ITWG access code separately; the system does not send it.</div>';
+    if (!rows.length) return h + '<div class="card empty">No access requests yet.</div>';
+    h += '<div class="table-wrap"><table class="table"><thead><tr><th>Name</th><th>Email</th><th>Manuals</th><th>Reason</th><th>Status</th><th>Submitted</th><th>Action</th></tr></thead><tbody>';
+    rows.forEach(r => {
+      const manuals = String(r['Review IDs'] || '').split(',').filter(Boolean).map(id => { const m = A.data.manuals.find(x => x['Review ID'] === id); return esc(m ? m['Manual title'] : id); }).join('<br>');
+      h += '<tr><td>' + esc(r.Name) + '</td><td>' + esc(r.Email) + '</td><td>' + manuals + '</td><td class="pre">' + esc(r.Reason) + '</td><td>' + A.badge(r.Status) +
+        (r.Status !== 'Pending' ? '<div class="small muted">' + esc(r['Reviewed by']) + ' · ' + A.fmtDate(r['Reviewed on']) + (r['Decision note'] ? '<br>' + esc(r['Decision note']) : '') + '</div>' : '') +
+        '</td><td>' + A.fmtDate(r.Submitted) + '</td><td>' +
+        (r.Status === 'Pending' ? '<div class="btn-row"><button class="btn btn-primary btn-sm" data-review="' + esc(r['Request ID']) + '" data-decision="Approve">Approve</button><button class="btn btn-danger btn-sm" data-review="' + esc(r['Request ID']) + '" data-decision="Decline">Decline</button></div>' : '') + '</td></tr>';
+    });
+    return h + '</tbody></table></div>';
+  }
+  function bindAccess() {
+    A.$$('[data-review]', main).forEach(b => b.onclick = () => {
+      const id = b.dataset.review, decision = b.dataset.decision;
+      const m = A.modal('<h2>' + decision + ' request ' + esc(id) + '</h2>' + field('Note (optional)', '<textarea id="note" maxlength="1000"></textarea>') +
+        '<div class="btn-row"><button class="btn ' + (decision === 'Approve' ? 'btn-primary' : 'btn-danger') + '" id="go">' + decision + '</button><button class="btn" id="cancel">Cancel</button></div>');
+      A.$('#cancel', m.el).onclick = m.close;
+      A.$('#go', m.el).onclick = async e => {
+        const r = await A.busy(e.target, () => A.act('reviewAccessRequest', {requestId: id, decision: decision, note: A.$('#note', m.el).value}));
+        if (r) { A.toast('Request ' + (decision === 'Approve' ? 'approved' : 'declined') + '.', 'success'); m.close(); render(); }
+      };
+    });
+  }
+
+  /* ---------- Manuals ---------- */
+  function tabManuals() {
+    let h = '<div class="toolbar"><button class="btn btn-primary" id="sync">Sync from Drive</button><span class="muted small">Finds new PDF manuals and imports Google Drive comments.</span><span class="count">' + A.data.manuals.length + ' manual(s)</span></div>';
+    if (!A.data.manuals.length) return h + '<div class="card empty">No manuals yet. Click “Sync from Drive” to load the PDFs from the manuals folder.</div>';
+    h += '<div class="table-wrap"><table class="table"><thead><tr><th>Review ID</th><th>Manual title</th><th>Version</th><th>Proponent office</th><th>Scope</th><th>Last synced</th><th></th></tr></thead><tbody>';
+    A.data.manuals.forEach(m => {
+      h += '<tr><td>' + esc(m['Review ID']) + '</td><td><a href="' + esc(m['PDF URL']) + '" target="_blank" rel="noopener">' + esc(m['Manual title']) + '</a></td><td>' + esc(m.Version) + '</td><td>' +
+        (m['Proponent office'] ? esc(m['Proponent office']) : '<span class="muted">Not set</span>') + '</td><td>' + esc(m.Scope) + '</td><td>' + A.fmtDate(m['Last synced'], true) +
+        '</td><td><button class="btn btn-sm" data-edit="' + esc(m['Review ID']) + '">Edit</button></td></tr>';
+    });
+    return h + '</tbody></table></div>';
+  }
+  function bindManuals() {
+    A.$('#sync', main).onclick = async e => { const r = await A.busy(e.target, () => A.act('syncDrive', {})); if (r) render(); };
+    A.$$('[data-edit]', main).forEach(b => b.onclick = () => {
+      const m = A.data.manuals.find(x => x['Review ID'] === b.dataset.edit);
+      const md = A.modal('<h2>Edit manual register</h2><p class="muted">' + esc(m['Manual title']) + ' · ' + esc(m['Review ID']) + '</p>' +
+        field('Draft version', '<input type="text" id="ver" maxlength="60" value="' + esc(m.Version) + '">') +
+        field('Proponent office', '<input type="text" id="prop" maxlength="150" value="' + esc(m['Proponent office']) + '">') +
+        field('Scope', '<select id="scope">' + SCOPES.map(s => '<option' + (s === m.Scope ? ' selected' : '') + '>' + s + '</option>').join('') + '</select>') +
+        '<div class="btn-row"><button class="btn btn-primary" id="save">Save</button><button class="btn" id="cancel">Cancel</button></div>');
+      A.$('#cancel', md.el).onclick = md.close;
+      A.$('#save', md.el).onclick = async e => {
+        const r = await A.busy(e.target, () => A.act('updateManual', {reviewId: m['Review ID'], version: A.$('#ver', md.el).value, proponentOffice: A.$('#prop', md.el).value, scope: A.$('#scope', md.el).value}));
+        if (r) { A.toast('Manual updated.', 'success'); md.close(); render(); }
+      };
+    });
+  }
+
+  /* ---------- Reviewers ---------- */
+  function tabReviewers() {
+    const d = A.data;
+    let h = '<div class="card"><h3>Assign an ITWG reviewer</h3><div class="row">' +
+      field('Manual', '<select id="a-manual">' + A.manualOptions('', true) + '</select>') +
+      field('Reviewer email', '<input type="email" id="a-email" placeholder="name@example.com">') + '</div>' +
+      field('Display name', '<input type="text" id="a-name" maxlength="100">') +
+      '<button class="btn btn-primary" id="a-add">Add reviewer</button>' +
+      '<p class="muted small" style="margin-top:10px">Agreement or disagreement is reached when at least half of the active reviewers (rounded up) vote the same way. Reviewers sign in with the ITWG code and this same email.</p></div>';
+    if (!d.manuals.length) return h + '<div class="card empty">Sync manuals first.</div>';
+    d.manuals.forEach(m => {
+      const list = d.assignments.filter(a => a['Review ID'] === m['Review ID']), n = list.length;
+      h += '<div class="card"><div class="card-title"><h3>' + esc(m['Manual title']) + ' <span class="muted small">' + esc(m['Review ID']) + '</span></h3>' +
+        '<span>' + A.badge(n + ' reviewer' + (n === 1 ? '' : 's'), n ? 'verified' : 'open') + ' ' + (n ? A.badge('Threshold: ' + Math.ceil(n / 2) + ' vote(s)', 'awaiting review') : '') + '</span></div>';
+      if (!n) h += '<div class="notice danger">No reviewers assigned. ITWG members cannot vote on this manual until at least one is added.</div>';
+      else h += '<div class="table-wrap"><table class="table"><thead><tr><th>Name</th><th>Email</th><th></th></tr></thead><tbody>' + list.map(a =>
+        '<tr><td>' + esc(a['Display name']) + '</td><td>' + esc(a['Reviewer email']) + '</td><td class="right"><button class="btn btn-danger btn-sm" data-rm="' + esc(m['Review ID']) + '" data-email="' + esc(a['Reviewer email']) + '">Remove</button></td></tr>').join('') + '</tbody></table></div>';
+      h += '</div>';
+    });
+    return h;
+  }
+  function bindReviewers() {
+    A.$('#a-add', main).onclick = async e => {
+      const r = await A.busy(e.target, () => A.act('addAssignment', {reviewId: A.$('#a-manual', main).value, email: A.$('#a-email', main).value, displayName: A.$('#a-name', main).value}));
+      if (r) { A.toast('Reviewer assigned.', 'success'); render(); }
+    };
+    A.$$('[data-rm]', main).forEach(b => b.onclick = async () => {
+      if (!confirm('Remove ' + b.dataset.email + ' from this manual?')) return;
+      const r = await A.busy(b, () => A.act('removeAssignment', {reviewId: b.dataset.rm, email: b.dataset.email}));
+      if (r) { A.toast('Reviewer removed.', 'success'); render(); }
+    });
+  }
+
+  /* ---------- ERP handoff ---------- */
+  function tabErp() {
+    const d = A.data;
+    if (!d.manuals.length) return '<div class="card empty">Sync manuals first.</div>';
+    let h = '<div class="notice info">A manual can only be marked “Sent to ERP” after every related issue is archived with Chair approval and an ERP receipt or reference is entered.</div>' +
+      '<div class="table-wrap"><table class="table"><thead><tr><th>Manual</th><th>Open issues</th><th>Handoff status</th><th>ERP reference</th><th>Recorded</th><th></th></tr></thead><tbody>';
+    d.manuals.forEach(m => {
+      const ho = d.handoffs.find(x => x['Review ID'] === m['Review ID']), open = openCount(m['Review ID']);
+      h += '<tr><td>' + esc(m['Manual title']) + '<div class="small muted">' + esc(m['Review ID']) + '</div></td><td>' + (open ? A.badge(open + ' open', 'open') : A.badge('None', 'verified')) + '</td><td>' +
+        (ho ? A.badge(ho.Status) : '<span class="muted">Not started</span>') + '</td><td>' + esc(ho ? ho['ERP reference'] : '') + '</td><td>' + (ho ? A.fmtDate(ho.Timestamp, true) + '<div class="small muted">' + esc(ho['Recorded by']) + '</div>' : '') +
+        '</td><td><button class="btn btn-sm" data-ho="' + esc(m['Review ID']) + '">' + (ho ? 'Update' : 'Record') + '</button></td></tr>';
+    });
+    return h + '</tbody></table></div>';
+  }
+  function bindErp() {
+    A.$$('[data-ho]', main).forEach(b => b.onclick = () => {
+      const m = A.data.manuals.find(x => x['Review ID'] === b.dataset.ho), ho = A.data.handoffs.find(x => x['Review ID'] === m['Review ID']) || {}, open = openCount(m['Review ID']);
+      const md = A.modal('<h2>ERP handoff</h2><p class="muted">' + esc(m['Manual title']) + ' · ' + esc(m['Review ID']) + '</p>' +
+        (open ? '<div class="notice">' + open + ' related issue(s) are not archived yet, so this manual cannot be marked “Sent to ERP”.</div>' : '') +
+        field('Final draft URL', '<input type="url" id="url" value="' + esc(ho['Final draft URL']) + '" placeholder="https://…">') +
+        field('Status', '<select id="st">' + ['Prepared for ERP', 'Sent to ERP'].map(s => '<option' + (s === ho.Status ? ' selected' : '') + '>' + s + '</option>').join('') + '</select>') +
+        field('ERP receipt / reference', '<input type="text" id="ref" value="' + esc(ho['ERP reference']) + '">', 'Required when marking as sent.') +
+        field('Notes', '<textarea id="notes" maxlength="1500">' + esc(ho.Notes) + '</textarea>') +
+        '<div class="btn-row"><button class="btn btn-primary" id="save">Save handoff</button><button class="btn" id="cancel">Cancel</button></div>');
+      A.$('#cancel', md.el).onclick = md.close;
+      A.$('#save', md.el).onclick = async e => {
+        const r = await A.busy(e.target, () => A.act('saveHandoff', {reviewId: m['Review ID'], draftUrl: A.$('#url', md.el).value, status: A.$('#st', md.el).value, erpReference: A.$('#ref', md.el).value, notes: A.$('#notes', md.el).value}));
+        if (r) { A.toast('Handoff saved.', 'success'); md.close(); render(); }
+      };
+    });
+  }
+
+  /* ---------- Reports ---------- */
+  function tabReports() {
+    let h = '<div class="card"><div class="card-title"><div><h3>Cycle accomplishment report</h3><p class="muted small" style="margin:0">All manuals and issues in this consultation cycle.</p></div>' +
+      '<button class="btn btn-primary" data-report="">Generate report</button></div></div>';
+    h += '<div class="card"><h3>Per-manual consultation reports</h3>';
+    if (!A.data.manuals.length) h += '<div class="empty">No manuals yet.</div>';
+    else h += '<div class="table-wrap"><table class="table"><thead><tr><th>Manual</th><th>Issues</th><th></th></tr></thead><tbody>' + A.data.manuals.map(m => {
+      const n = A.data.issues.filter(i => i['Review ID'] === m['Review ID']).length;
+      return '<tr><td>' + esc(m['Manual title']) + '<div class="small muted">' + esc(m['Review ID']) + '</div></td><td>' + n + '</td><td class="right"><button class="btn btn-sm" data-report="' + esc(m['Review ID']) + '">Generate report</button></td></tr>';
+    }).join('') + '</tbody></table></div>';
+    return h + '<p class="muted small" style="margin-top:10px">Reports are saved to Google Drive (the report folder if set) as a Google Doc and a PDF. Generation can take a few seconds.</p></div>';
+  }
+  function bindReports() {
+    A.$$('[data-report]', main).forEach(b => b.onclick = async () => {
+      const r = await A.busy(b, () => A.api('report', {reviewId: b.dataset.report}));
+      if (r) A.modal('<h2>Report ready</h2><p>' + esc(r.name) + '</p><div class="btn-row"><a class="btn btn-primary" target="_blank" rel="noopener" href="' + esc(r.docUrl) + '">Open Google Doc</a><a class="btn" target="_blank" rel="noopener" href="' + esc(r.pdfUrl) + '">Open PDF</a></div>');
+    });
+  }
+
+  /* ---------- Settings ---------- */
+  function tabSettings() {
+    const d = A.data;
+    return '<div class="card"><h3>Consultation settings</h3><form id="settings" novalidate>' +
+      '<div class="row">' + field('School name', '<input type="text" id="school" value="' + esc(d.school) + '">') + field('Cycle name', '<input type="text" id="cycle" value="' + esc(d.cycleName) + '">') + '</div>' +
+      field('Cycle dates', '<input type="text" id="dates" value="' + esc(d.cycleDates) + '" placeholder="e.g. Dec 2, 2026 – Dec 16, 2026">') +
+      field('Manuals folder ID (Google Drive)', '<input type="text" id="folder" value="' + esc(d.driveFolderId) + '">', 'The long ID at the end of the folder link. Set the folder to “Anyone with the link: Viewer” so the in-page PDF preview works for stakeholders. The Google account that owns this script must also have access to the folder.') +
+      field('Report folder ID (optional)', '<input type="text" id="rfolder" value="' + esc(d.reportFolderId) + '">', 'Generated Docs and PDFs are saved here. Leave blank to save in the owner’s My Drive.') +
+      field('Logo (Drive file link or ID, optional)', '<input type="text" id="logo" value="' + esc(d.logoUrl) + '">', 'Share the image as “Anyone with the link” so it shows in the header.') +
+      '<button class="btn btn-primary" type="submit">Save settings</button></form></div>';
+  }
+  function bindSettings() {
+    A.$('#settings', main).onsubmit = async ev => {
+      ev.preventDefault();
+      const r = await A.busy(A.$('button[type=submit]', main), () => A.act('configure', {schoolName: A.$('#school', main).value, cycleName: A.$('#cycle', main).value, cycleDates: A.$('#dates', main).value,
+        folderId: A.$('#folder', main).value, reportFolderId: A.$('#rfolder', main).value, logoUrl: A.$('#logo', main).value}));
+      if (r) { A.drawShell('admin'); render(); }
+    };
+  }
+
+  /* ---------- Audit ---------- */
+  function tabAudit() {
+    return '<div class="toolbar"><input type="search" id="af" placeholder="Filter by actor, action, record or details" aria-label="Filter audit log" value="' + esc(auditFilter) + '"><span class="count" id="acount"></span></div><div id="alist"></div>';
+  }
+  function bindAudit() {
+    const draw = () => {
+      const q = auditFilter.toLowerCase(), rows = A.data.audit.filter(r => !q || [r.Actor, r.Action, r['Record ID'], r.Details].join(' ').toLowerCase().includes(q));
+      A.$('#acount', main).textContent = rows.length + ' of ' + A.data.audit.length + ' (latest 200)';
+      A.$('#alist', main).innerHTML = rows.length ? '<div class="table-wrap"><table class="table"><thead><tr><th>Timestamp</th><th>Actor</th><th>Action</th><th>Record</th><th>Details</th></tr></thead><tbody>' +
+        rows.map(r => '<tr><td>' + A.fmtDate(r.Timestamp, true) + '</td><td>' + esc(r.Actor) + '</td><td>' + esc(r.Action) + '</td><td>' + esc(r['Record ID']) + '</td><td>' + esc(r.Details) + '</td></tr>').join('') + '</tbody></table></div>' : '<div class="card empty">No matching entries.</div>';
+    };
+    A.$('#af', main).oninput = e => { auditFilter = e.target.value; draw(); };
+    draw();
+  }
+
+  function bind(tab) { ({access: bindAccess, manuals: bindManuals, reviewers: bindReviewers, erp: bindErp, reports: bindReports, settings: bindSettings, audit: bindAudit}[tab])(); }
+  render();
+})();
+</script>
+</body>
+</html>

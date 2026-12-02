@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Manual library | JHCSC Manual Review</title>
+<link rel="stylesheet" href="assets/css/style.css">
+</head>
+<body>
+<div id="app-header"></div>
+<main id="main" class="container"></main>
+<div id="app-footer"></div>
+<script src="assets/js/config.js"></script>
+<script src="assets/js/app.js"></script>
+<script>
+(async function () {
+  const A = window.MR2App;
+  const d = await A.mount({page: 'library'});
+  const main = document.getElementById('main');
+  const state = {q: '', scope: ''};
+
+  function stats(m) {
+    const id = m['Review ID'];
+    const rel = A.data.issues.filter(i => i['Review ID'] === id || String(i['Linked Review IDs'] || '').split(',').map(x => x.trim()).includes(id));
+    return {total: rel.length, open: rel.filter(i => i.Status === 'Open').length};
+  }
+
+  function shell() {
+    const canSync = A.can('ITWG', 'ADMIN');
+    main.innerHTML =
+      '<div class="page-head"><div class="card-title"><h1>Manual library</h1>' +
+      (canSync ? '<button class="btn btn-primary" id="sync">Sync from Drive</button>' : '') +
+      '</div><p>Read the draft manuals, then comment on any provision. ' + A.esc(A.data.cycleName || '') + '</p></div>' +
+      '<div class="toolbar"><label class="sr-only" for="q">Search manuals</label>' +
+      '<input type="search" id="q" placeholder="Search by title, ID or office…" value="' + A.esc(state.q) + '">' +
+      '<label class="sr-only" for="scope">Filter by scope</label>' +
+      '<select id="scope"><option value="">All scopes</option>' +
+      ['School or unit', 'Cross-unit or cross-campus', 'Institution-wide'].map(s => '<option' + (state.scope === s ? ' selected' : '') + '>' + A.esc(s) + '</option>').join('') +
+      '</select><span class="count" id="count"></span></div><div id="list"></div>';
+    document.getElementById('q').addEventListener('input', e => { state.q = e.target.value; renderList(); });
+    document.getElementById('scope').addEventListener('change', e => { state.scope = e.target.value; renderList(); });
+    const sync = document.getElementById('sync');
+    if (sync) sync.addEventListener('click', () => A.busy(sync, async () => { await A.act('syncDrive'); shell(); renderList(); }));
+    renderList();
+  }
+
+  function renderList() {
+    const q = state.q.trim().toLowerCase();
+    const list = A.data.manuals.filter(m =>
+      (!state.scope || m.Scope === state.scope) &&
+      (!q || [m['Manual title'], m['Review ID'], m['Proponent office'], m.Version].join(' ').toLowerCase().includes(q)));
+    document.getElementById('count').textContent = list.length + ' of ' + A.data.manuals.length + ' manual(s)';
+    const box = document.getElementById('list');
+    if (!A.data.manuals.length) {
+      box.innerHTML = '<div class="card empty"><h2>No manuals yet</h2><p>The library fills from the Google Drive manuals folder.' +
+        (A.can('ITWG', 'ADMIN') ? ' Use “Sync from Drive” above to load them.' : ' Please check back soon.') + '</p></div>';
+      return;
+    }
+    if (!list.length) { box.innerHTML = '<div class="card empty">No manuals match your search.</div>'; return; }
+    box.innerHTML = '<div class="grid auto">' + list.map(m => {
+      const s = stats(m), id = A.esc(m['Review ID']);
+      return '<article class="card" style="margin:0">' +
+        '<h3>' + A.esc(m['Manual title']) + '</h3>' +
+        '<p class="muted small">' + id + ' · ' + A.esc(m.Version || 'Draft') + '</p>' +
+        '<p>' + A.badge(m.Scope || 'Institution-wide', 'scope') + '</p>' +
+        '<p class="small"><strong>Proponent:</strong> ' + A.esc(m['Proponent office'] || 'Not yet assigned') + '<br>' +
+        '<strong>Last synced:</strong> ' + A.esc(A.fmtDate(m['Last synced']) || '—') + '</p>' +
+        '<p class="small">' + s.total + ' comment(s) · ' + s.open + ' open</p>' +
+        '<div class="btn-row">' +
+        '<button class="btn btn-primary btn-sm" data-read="' + id + '">Read PDF</button>' +
+        '<a class="btn btn-sm" href="submit.html?review=' + encodeURIComponent(m['Review ID']) + '">Comment</a>' +
+        '<a class="btn btn-ghost btn-sm" href="issues.html?review=' + encodeURIComponent(m['Review ID']) + '">View issues</a>' +
+        '</div></article>';
+    }).join('') + '</div>';
+    A.$$('[data-read]', box).forEach(b => b.addEventListener('click', () => openPdf(b.dataset.read)));
+  }
+
+  function openPdf(reviewId) {
+    const m = A.data.manuals.find(x => x['Review ID'] === reviewId);
+    if (!m) return;
+    const md = A.modal(
+      '<h2>' + A.esc(m['Manual title']) + '</h2>' +
+      '<div class="btn-row" style="margin-bottom:12px">' +
+      '<a class="btn btn-sm" target="_blank" rel="noopener" href="' + A.esc(m['PDF URL']) + '">Open in Drive</a>' +
+      '<button class="btn btn-sm" id="viaSys">Preview not loading? Load via system</button>' +
+      '<a class="btn btn-gold btn-sm" href="submit.html?review=' + encodeURIComponent(reviewId) + '">Comment on this manual</a></div>' +
+      '<iframe class="pdf-frame" id="pdfFrame" title="' + A.esc(m['Manual title']) + '" src="' + A.esc(m['Preview URL']) + '"></iframe>',
+      {wide: true, onClose: () => { if (blobUrl) URL.revokeObjectURL(blobUrl); }});
+    let blobUrl = '';
+    const btn = md.el.querySelector('#viaSys');
+    btn.addEventListener('click', () => A.busy(btn, async () => {
+      const r = await A.api('getPdf', {reviewId: reviewId});
+      const bin = atob(r.base64), bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      if (blobUrl) URL.revokeObjectURL(blobUrl);
+      blobUrl = URL.createObjectURL(new Blob([bytes], {type: r.mime || 'application/pdf'}));
+      md.el.querySelector('#pdfFrame').src = blobUrl;
+    }));
+  }
+
+  shell();
+})();
+</script>
+</body>
+</html>

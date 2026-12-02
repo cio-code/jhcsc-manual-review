@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Submit comment | JHCSC Manual Review</title>
+<link rel="stylesheet" href="assets/css/style.css">
+</head>
+<body>
+<div id="app-header"></div>
+<main id="main" class="container"></main>
+<div id="app-footer"></div>
+<script src="assets/js/config.js"></script>
+<script src="assets/js/app.js"></script>
+<script>
+(async function () {
+  const A = window.MR2App;
+  const d = await A.mount({page: 'submit'});
+  const main = document.getElementById('main');
+  const GROUPS = ['Student', 'Faculty', 'Non-teaching staff', 'Alumni', 'Parent', 'Industry partner', 'Government/Other agency', 'Other'];
+  const MAX = 8000;
+
+  function form(preselect) {
+    const isStake = A.data.role === 'STAKEHOLDER';
+    main.innerHTML =
+      '<div class="page-head"><h1>Submit a comment</h1><p>Tell us what should change in a draft manual, and why.</p></div>' +
+      '<div class="notice info">' + A.esc(A.data.privacyNotice || '') + '</div>' +
+      '<div id="result"></div>' +
+      '<form class="card" id="f" novalidate>' +
+      '<div class="field"><label for="reviewId">Manual</label><select id="reviewId" required>' + A.manualOptions(preselect, true) + '</select></div>' +
+      '<div class="field"><label for="clause">Page / clause <span class="hint">Optional — e.g. “Section 4.2” or “p. 12”</span></label><input type="text" id="clause" maxlength="300"></div>' +
+      '<div class="field"><label for="comment">Your comment</label><textarea id="comment" maxlength="' + MAX + '" required></textarea>' +
+      '<span class="hint small muted"><span id="cc">0</span> / ' + MAX + ' characters</span></div>' +
+      '<div class="field"><label for="suggestion">Proposed action or wording <span class="hint">Optional</span></label><textarea id="suggestion" maxlength="3000"></textarea></div>' +
+      '<div class="row"><div class="field"><label for="group">Stakeholder group</label><select id="group"><option value="">Choose…</option>' +
+      GROUPS.map(g => '<option>' + A.esc(g) + '</option>').join('') + '</select></div>' +
+      '<div class="field"><label for="displayName">Display name</label><input type="text" id="displayName" maxlength="100" value="' + A.esc(A.data.name || '') + '"></div></div>' +
+      (isStake ? '<label class="check"><input type="checkbox" id="anon"> <span>Submit anonymously</span></label>' : '') +
+      '<fieldset class="field" style="border:0;padding:0;margin:14px 0 0"><legend style="font-weight:600;margin-bottom:5px">This also affects these manuals <span class="hint small muted">(optional)</span></legend><div id="linked"></div></fieldset>' +
+      '<div class="btn-row" style="margin-top:16px"><button type="submit" class="btn btn-primary" id="go">Submit comment</button></div></form>' +
+      '<div class="card"><div class="card-title"><h2>Import offline comments (CSV)</h2><button class="btn btn-sm" id="tpl" type="button">Download template</button></div>' +
+      '<p class="muted">Collected comments on paper or in a spreadsheet? Upload them here (up to 500 rows, under 500 KB). Duplicates are skipped automatically.</p>' +
+      '<div class="field"><label for="csv">CSV file</label><input type="file" id="csv" accept=".csv,text/csv"></div>' +
+      '<button class="btn btn-primary" id="imp" type="button">Import comments</button></div>';
+
+    const sel = document.getElementById('reviewId');
+    function drawLinked() {
+      const cur = sel.value;
+      document.getElementById('linked').innerHTML = A.data.manuals.filter(m => m['Review ID'] !== cur).map(m =>
+        '<label class="check"><input type="checkbox" name="linked" value="' + A.esc(m['Review ID']) + '"> <span>' + A.esc(m['Manual title']) + ' <span class="muted small">(' + A.esc(m['Review ID']) + ')</span></span></label>').join('') ||
+        '<p class="muted small">No other manuals available.</p>';
+    }
+    drawLinked(); sel.addEventListener('change', drawLinked);
+
+    const ta = document.getElementById('comment'), cc = document.getElementById('cc');
+    ta.addEventListener('input', () => { cc.textContent = ta.value.length; });
+
+    const anon = document.getElementById('anon'), nm = document.getElementById('displayName');
+    if (anon) anon.addEventListener('change', () => { nm.disabled = anon.checked; });
+
+    document.getElementById('f').addEventListener('submit', async e => {
+      e.preventDefault();
+      const btn = document.getElementById('go');
+      if (!sel.value) { A.toast('Choose a manual first.', 'error'); sel.focus(); return; }
+      if (!ta.value.trim()) { A.toast('Please enter a comment before submitting.', 'error'); ta.focus(); return; }
+      const r = await A.busy(btn, () => A.act('addComment', {form: {
+        reviewId: sel.value, clause: document.getElementById('clause').value, comment: ta.value,
+        suggestion: document.getElementById('suggestion').value, group: document.getElementById('group').value,
+        displayName: nm.value, anonymous: !!(anon && anon.checked),
+        linkedReviewIds: A.$$('input[name=linked]:checked').map(x => x.value)
+      }}));
+      if (r) done(r.issueId);
+    });
+
+    document.getElementById('tpl').addEventListener('click', () => {
+      const m = A.data.manuals[0];
+      A.download('comments-template.csv',
+        'Manual title,Review ID,Page / clause,Comment,Suggested action,Name,Stakeholder group\r\n' +
+        '"' + (m ? m['Manual title'].replace(/"/g, '""') : 'Example Manual') + '","' + (m ? m['Review ID'] : '') + '","Section 2.1","The timeline for approval is unclear.","State the number of working days.","Juan Dela Cruz","Faculty"\r\n');
+    });
+
+    const imp = document.getElementById('imp');
+    imp.addEventListener('click', async () => {
+      const f = document.getElementById('csv').files[0];
+      if (!f) { A.toast('Choose a CSV file first.', 'error'); return; }
+      const r = await A.busy(imp, async () => A.act('importCsv', {csv: await A.readFile(f)}));
+      if (r) document.getElementById('csv').value = '';
+    });
+  }
+
+  function done(issueId) {
+    main.innerHTML =
+      '<div class="card"><h1>Thank you!</h1><p>Your comment was submitted as issue <strong>' + A.esc(issueId || '') + '</strong>. ' +
+      'The proponent office and the ITWG will review it, and you can follow the discussion on the issues page.</p>' +
+      '<div class="btn-row"><button class="btn btn-primary" id="again">Submit another</button>' +
+      '<a class="btn" href="issues.html' + (issueId ? '?issue=' + encodeURIComponent(issueId) : '') + '">View issues</a></div></div>';
+    document.getElementById('again').addEventListener('click', () => form(''));
+    window.scrollTo(0, 0);
+  }
+
+  form(A.qs('review'));
+})();
+</script>
+</body>
+</html>

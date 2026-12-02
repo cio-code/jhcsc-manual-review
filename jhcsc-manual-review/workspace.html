@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Workspace | JHCSC Manual Review</title>
+<link rel="stylesheet" href="assets/css/style.css">
+</head>
+<body>
+<div id="app-header"></div>
+<main id="main" class="container"></main>
+<div id="app-footer"></div>
+<script src="assets/js/config.js"></script>
+<script src="assets/js/app.js"></script>
+<script>
+(async function () {
+  'use strict';
+  await MR2App.mount({page: 'workspace', roles: ['PROPONENT', 'ITWG', 'CHAIR', 'ADMIN']});
+  const E = MR2App.esc, main = document.getElementById('main'), role = MR2App.data.role;
+  const live = () => MR2App.data.issues.filter(i => i.Status !== 'Archived');
+  const excerpt = (s, n) => { s = String(s || ''); return s.length > n ? s.slice(0, n).trim() + '…' : s; };
+  const pendingRequests = () => MR2App.data.accessRequests.filter(r => r.Status === 'Pending').length;
+  const byId = id => MR2App.data.issues.find(i => i['Issue ID'] === id);
+
+  /* ---------- queues per role ---------- */
+  const TABS = {
+    PROPONENT: [
+      {key: 'respond', label: 'Needs response', get: () => live().filter(i => !i['Proponent disposition']), empty: 'No comments are waiting for a response. Well done!', actions: 'respond'},
+      {key: 'responded', label: 'Responded', get: () => live().filter(i => i['Proponent disposition']), empty: 'You have not recorded any responses yet.', actions: 'respond'}
+    ],
+    ITWG: [
+      {key: 'verify', label: 'To verify', get: () => live().filter(i => i['Proponent disposition'] && ['Open', 'Resolved'].includes(i.Status)), empty: 'Nothing to verify right now. Items appear here once the proponent has responded.', actions: 'verify'},
+      {key: 'vote', label: 'Needs my vote', get: () => live().filter(i => !i.myVote && (d.myReviewIds || []).includes(i['Review ID'])), empty: 'You have voted on every open issue.', actions: 'vote',
+        hint: 'Votes only count for manuals you are assigned to. If a vote is refused, ask the administrator to check your assignment.'}
+    ],
+    CHAIR: [
+      {key: 'chair', label: 'Chair queue', get: () => MR2App.data.chairQueue, empty: 'No verified issues are waiting for your decision.', actions: 'chair'},
+      {key: 'tie', label: 'Tie / disagreement', get: () => live().filter(i => ['Tie — chair review', 'Disagreement threshold met'].includes(i.consensus)), empty: 'No issues are tied or in disagreement.', actions: 'none'}
+    ],
+    ADMIN: [
+      {key: 'overview', label: 'Overview', get: null},
+      {key: 'chairro', label: 'Chair queue (read-only)', get: () => MR2App.data.chairQueue, empty: 'The Chair queue is empty.', actions: 'none'}
+    ]
+  };
+  const tabs = TABS[role] || [];
+  let current = tabs[0] && tabs[0].key;
+
+  /* ---------- rendering ---------- */
+  function card(i, actions) {
+    const t = i.tally || {};
+    return '<article class="card" data-id="' + E(i['Issue ID']) + '">' +
+      '<div class="card-title"><h3><a href="issues.html?issue=' + encodeURIComponent(i['Issue ID']) + '">' + E(i['Issue ID']) + '</a> <span class="muted small">· ' + E(i['Manual title']) + (i['Page / clause'] ? ' · ' + E(i['Page / clause']) : '') + '</span></h3>' +
+      '<div>' + MR2App.badge(i.Status) + ' ' + MR2App.badge(i.consensus) + '</div></div>' +
+      '<p class="pre">' + E(excerpt(i['Finding / comment'], 360)) + '</p>' +
+      (i['Proposed action'] ? '<p class="small"><strong>Proposed action:</strong> ' + E(excerpt(i['Proposed action'], 220)) + '</p>' : '') +
+      '<p class="muted small">Raised by ' + E(i['Raised by']) + ' · ' + E(MR2App.fmtDate(i.Created)) + ' · Votes A/D/N: ' + (t.Agree || 0) + '/' + (t.Disagree || 0) + '/' + (t['Needs discussion'] || 0) + ' · 💬 ' + (i['Discussion count'] || 0) + '</p>' +
+      (i['Proponent disposition'] ? '<div class="notice info"><strong>Proponent:</strong> ' + MR2App.badge(i['Proponent disposition']) + ' ' + E(excerpt(i['Proponent reason'], 260)) + (i['Verified by'] ? '<br><span class="small">Verified by ' + E(i['Verified by']) + '</span>' : '') + '</div>' : '') +
+      (actions || '') + '</article>';
+  }
+  function actionsFor(kind, i) {
+    const id = E(i['Issue ID']);
+    if (kind === 'respond') return '<div class="btn-row"><button class="btn btn-primary btn-sm" data-act="respond" data-id="' + id + '">' + (i['Proponent disposition'] ? 'Edit response' : 'Respond') + '</button><a class="btn btn-sm" href="issues.html?issue=' + encodeURIComponent(i['Issue ID']) + '">Open discussion</a></div>';
+    if (kind === 'verify') return '<div class="btn-row"><button class="btn btn-primary btn-sm" data-act="verify" data-status="Verified" data-id="' + id + '">Verify</button><button class="btn btn-sm" data-act="verify" data-status="Open" data-id="' + id + '">Reopen</button><button class="btn btn-sm" data-act="verify" data-status="Referred for decision" data-id="' + id + '">Refer</button><a class="btn btn-ghost btn-sm" href="issues.html?issue=' + encodeURIComponent(i['Issue ID']) + '">Discuss</a></div>';
+    if (kind === 'vote') return '<div class="btn-row" role="group" aria-label="Vote on ' + id + '">' + ['Agree', 'Disagree', 'Needs discussion'].map(v => '<button class="btn btn-sm" data-act="vote" data-vote="' + v + '" data-id="' + id + '">' + v + '</button>').join('') + '<a class="btn btn-ghost btn-sm" href="issues.html?issue=' + encodeURIComponent(i['Issue ID']) + '">Read &amp; discuss</a></div>';
+    if (kind === 'chair') return '<div class="field"><label for="note-' + id + '">Decision note</label><textarea id="note-' + id + '" style="min-height:70px" placeholder="Optional note recorded with your decision"></textarea></div><div class="btn-row"><button class="btn btn-primary btn-sm" data-act="chair" data-decision="Approve and archive" data-id="' + id + '">Approve and archive</button><button class="btn btn-sm" data-act="chair" data-decision="Return to ITWG" data-id="' + id + '">Return to ITWG</button></div>';
+    return '<div class="btn-row"><a class="btn btn-sm" href="issues.html?issue=' + encodeURIComponent(i['Issue ID']) + '">Open issue</a></div>';
+  }
+
+  function render() {
+    const d = MR2App.data;
+    let h = '<div class="page-head"><h1>My workspace</h1><p>' + E(MR2App.roleLabel(role)) + ' tasks for ' + E(d.cycleName || 'this consultation') + '.</p></div>';
+    if (role === 'ITWG' || role === 'ADMIN') h += '<div class="btn-row" style="margin-bottom:14px"><button class="btn" id="sync">Sync manuals &amp; comments from Drive</button></div>';
+    if ((role === 'CHAIR') && pendingRequests()) h += '<div class="notice"><strong>' + pendingRequests() + ' reviewer access request(s)</strong> are waiting for you. <a href="admin.html">Review requests</a></div>';
+    h += '<div class="tabs" role="tablist">' + tabs.map(t => {
+      const n = t.get ? t.get().length : null;
+      return '<button class="tab' + (t.key === current ? ' active' : '') + '" role="tab" aria-selected="' + (t.key === current) + '" data-tab="' + t.key + '">' + E(t.label) + (n !== null ? ' (' + n + ')' : '') + '</button>';
+    }).join('') + '</div><div id="panel" role="tabpanel"></div>';
+    main.innerHTML = h;
+    renderPanel();
+  }
+
+  function renderPanel() {
+    const t = tabs.find(x => x.key === current), panel = document.getElementById('panel'), d = MR2App.data;
+    if (!t) { panel.innerHTML = '<div class="empty">Nothing to show.</div>'; return; }
+    if (t.key === 'overview') {
+      const c = d.cards;
+      panel.innerHTML = '<div class="grid cols-4" style="margin-bottom:18px">' +
+        [['Manuals', c.manuals], ['Issues raised', c.all], ['Open', c.open], ['Resolved / verified', c.resolved], ['Archived', c.archived], ['In Chair queue', d.chairQueue.length], ['Pending access requests', pendingRequests()], ['ERP handoffs recorded', d.handoffs.length]]
+          .map(x => '<div class="stat"><b>' + x[1] + '</b><span>' + x[0] + '</span></div>').join('') + '</div>' +
+        '<div class="card"><h3>Administration</h3><p>Manage settings, reviewer assignments, the manual register, ERP handoff and reports.</p><div class="btn-row"><a class="btn btn-primary" href="admin.html">Open admin console</a><a class="btn" href="issues.html">All issues</a><a class="btn" href="library.html">Manual library</a></div></div>';
+      return;
+    }
+    const list = t.get().slice().sort((a, b) => {
+      if (t.key === 'respond' || t.key === 'responded') return String(a.Created).localeCompare(String(b.Created));
+      return String(b.Created).localeCompare(String(a.Created));
+    });
+    panel.innerHTML = (t.hint ? '<p class="muted small">' + E(t.hint) + '</p>' : '') +
+      (list.length ? list.map(i => card(i, actionsFor(t.actions, i))).join('') : '<div class="card"><div class="empty">' + E(t.empty) + '</div></div>');
+  }
+
+  /* ---------- actions ---------- */
+  function respondModal(id) {
+    const i = byId(id); if (!i) return;
+    const due = String(i['Due date'] || '').slice(0, 10);
+    const m = MR2App.modal('<h2>Respond to ' + E(id) + '</h2><p class="muted">' + E(i['Manual title']) + (i['Page / clause'] ? ' · ' + E(i['Page / clause']) : '') + '</p>' +
+      '<div class="notice info pre">' + E(excerpt(i['Finding / comment'], 600)) + '</div>' +
+      '<form id="resp"><div class="field"><label for="r-disp">Disposition</label><select id="r-disp" required>' +
+        ['Accepted', 'Accepted in part', 'Not adopted', 'Referred for decision'].map(o => '<option' + (i['Proponent disposition'] === o ? ' selected' : '') + '>' + o + '</option>').join('') + '</select></div>' +
+      '<div class="field"><label for="r-reason">Reason <span class="hint">Required — explain why the comment was accepted, partly accepted, not adopted, or referred.</span></label><textarea id="r-reason" required maxlength="3000">' + E(i['Proponent reason']) + '</textarea></div>' +
+      '<div class="field"><label for="r-rev">Revised provision <span class="hint">Optional — the new wording, if the manual will change.</span></label><textarea id="r-rev" maxlength="5000">' + E(i['Revised provision']) + '</textarea></div>' +
+      '<div class="row"><div class="field"><label for="r-owner">Assigned owner</label><input type="text" id="r-owner" maxlength="150" value="' + E(i['Assigned owner']) + '"></div>' +
+      '<div class="field"><label for="r-due">Due date</label><input type="date" id="r-due" value="' + E(due) + '"></div></div>' +
+      '<p class="small muted">Saving a response returns the issue to the ITWG for verification.</p>' +
+      '<div class="btn-row"><button class="btn btn-primary" type="submit">Save response</button></div></form>', {wide: false});
+    m.el.querySelector('#resp').addEventListener('submit', async e => {
+      e.preventDefault();
+      const reason = m.el.querySelector('#r-reason').value.trim();
+      if (!reason) { MR2App.toast('Please explain the reason for your disposition.', 'error'); return; }
+      const r = await MR2App.busy(e.target.querySelector('button[type=submit]'), () => MR2App.act('proponentResponse', {
+        issueId: id, disposition: m.el.querySelector('#r-disp').value, reason: reason, revisedProvision: m.el.querySelector('#r-rev').value.trim(),
+        owner: m.el.querySelector('#r-owner').value.trim(), dueDate: m.el.querySelector('#r-due').value}));
+      if (r) { MR2App.toast('Response recorded.', 'success'); m.close(); render(); }
+    });
+  }
+
+  main.addEventListener('click', async e => {
+    const tb = e.target.closest('[data-tab]');
+    if (tb) { current = tb.dataset.tab; render(); return; }
+    if (e.target.id === 'sync') { const r = await MR2App.busy(e.target, () => MR2App.act('syncDrive', {})); if (r) render(); return; }
+    const b = e.target.closest('[data-act]'); if (!b) return;
+    const id = b.dataset.id, act = b.dataset.act;
+    if (act === 'respond') return respondModal(id);
+    let r;
+    if (act === 'verify') r = await MR2App.busy(b, () => MR2App.act('verifyIssue', {issueId: id, status: b.dataset.status}));
+    else if (act === 'vote') r = await MR2App.busy(b, () => MR2App.act('vote', {issueId: id, vote: b.dataset.vote}));
+    else if (act === 'chair') {
+      const note = (b.closest('article').querySelector('textarea') || {}).value || '';
+      if (b.dataset.decision === 'Return to ITWG' && !note.trim() && !confirm('Return this issue to the ITWG without a note?')) return;
+      r = await MR2App.busy(b, () => MR2App.act('chairDecision', {issueId: id, decision: b.dataset.decision, note: note.trim()}));
+    }
+    if (r) { MR2App.toast('Saved.', 'success'); render(); }
+  });
+
+  if (!tabs.length) main.innerHTML = '<div class="card"><div class="empty">No workspace is available for your role.</div></div>';
+  else render();
+})();
+</script>
+</body>
+</html>

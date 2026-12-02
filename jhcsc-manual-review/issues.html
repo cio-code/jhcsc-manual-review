@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Issues | JHCSC Manual Review</title>
+<link rel="stylesheet" href="assets/css/style.css">
+</head>
+<body>
+<div id="app-header"></div>
+<main id="main" class="container"></main>
+<div id="app-footer"></div>
+<script src="assets/js/config.js"></script>
+<script src="assets/js/app.js"></script>
+<script>
+(async function () {
+  'use strict';
+  await MR2App.mount({page: 'issues'});
+  const E = MR2App.esc, main = document.getElementById('main');
+  const state = {q: '', review: MR2App.qs('review'), status: '', source: '', consensus: ''};
+  let modalRef = null, openId = null, replyTo = '';
+
+  const role = () => MR2App.data.role;
+  const isVoter = () => ['ITWG', 'CHAIR'].includes(role());
+  const canExport = () => ['ITWG', 'CHAIR', 'ADMIN', 'PROPONENT'].includes(role());
+  const canLink = () => ['ITWG', 'CHAIR', 'ADMIN'].includes(role());
+  const linkedList = i => String(i['Linked Review IDs'] || '').split(',').map(x => x.trim()).filter(Boolean);
+  const byId = id => MR2App.data.issues.find(i => i['Issue ID'] === id);
+  const excerpt = (s, n) => { s = String(s || ''); return s.length > n ? s.slice(0, n).trim() + '…' : s; };
+
+  /* ---------- shell ---------- */
+  function buildShell() {
+    const d = MR2App.data;
+    const manualOpts = '<option value="">All manuals</option>' + d.manuals.map(m => '<option value="' + E(m['Review ID']) + '"' + (m['Review ID'] === state.review ? ' selected' : '') + '>' + E(m['Manual title']) + '</option>').join('');
+    main.innerHTML =
+      '<div class="page-head"><h1>Issues &amp; comments</h1><p>Browse every comment raised on the draft manuals, join the discussion, and follow how each one is resolved.</p></div>' +
+      '<div class="grid cols-4" id="stats" style="margin-bottom:18px"></div>' +
+      '<div class="toolbar" role="search">' +
+        '<label class="sr-only" for="f-q">Search issues</label><input type="search" id="f-q" placeholder="Search comments, clauses, people…">' +
+        '<label class="sr-only" for="f-review">Manual</label><select id="f-review">' + manualOpts + '</select>' +
+        '<label class="sr-only" for="f-status">Status</label><select id="f-status"><option value="">All statuses</option>' +
+          ['Open', 'Resolved', 'Verified', 'Referred for decision', 'Archived'].map(s => '<option>' + s + '</option>').join('') + '</select>' +
+        '<label class="sr-only" for="f-source">Source</label><select id="f-source"><option value="">All sources</option>' +
+          [...new Set(d.issues.map(i => i.Source).filter(Boolean))].map(s => '<option>' + E(s) + '</option>').join('') + '</select>' +
+        '<label class="sr-only" for="f-consensus">Consensus</label><select id="f-consensus"><option value="">Any consensus</option>' +
+          ['Awaiting review', 'Agreement threshold met', 'Disagreement threshold met', 'Tie — chair review'].map(s => '<option>' + s + '</option>').join('') + '</select>' +
+        '<span class="count" id="count" aria-live="polite"></span>' +
+      '</div>' +
+      '<div class="btn-row" style="margin-bottom:14px">' +
+        '<a class="btn btn-primary" href="submit.html' + (state.review ? '?review=' + encodeURIComponent(state.review) : '') + '" id="new-comment">Submit a comment</a>' +
+        (canExport() ? '<button class="btn" id="export">Export CSV</button><button class="btn" id="report">Generate report</button>' : '') +
+      '</div>' +
+      '<div class="table-wrap"><table class="table"><thead><tr><th>ID</th><th>Manual</th><th>Clause</th><th>Comment</th><th>Raised by</th><th>Status</th><th>Consensus</th><th title="Agree / Disagree / Needs discussion">Votes</th><th title="Discussion messages">💬</th></tr></thead><tbody id="rows"></tbody></table></div>';
+
+    const bind = (id, key) => { const el = document.getElementById(id); el.addEventListener('input', () => { state[key] = el.value; renderTable(); }); };
+    bind('f-q', 'q'); bind('f-review', 'review'); bind('f-status', 'status'); bind('f-source', 'source'); bind('f-consensus', 'consensus');
+    document.getElementById('f-review').addEventListener('change', () => {
+      const a = document.getElementById('new-comment'); a.href = 'submit.html' + (state.review ? '?review=' + encodeURIComponent(state.review) : '');
+    });
+    document.getElementById('rows').addEventListener('click', e => { const tr = e.target.closest('tr[data-id]'); if (tr) openIssue(tr.dataset.id); });
+    document.getElementById('rows').addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { const tr = e.target.closest('tr[data-id]'); if (tr) { e.preventDefault(); openIssue(tr.dataset.id); } } });
+    const ex = document.getElementById('export'); if (ex) ex.onclick = exportCsv;
+    const rp = document.getElementById('report'); if (rp) rp.onclick = () => MR2App.busy(rp, makeReport);
+  }
+
+  function filtered() {
+    const q = state.q.trim().toLowerCase();
+    return MR2App.data.issues.filter(i => {
+      if (state.review && i['Review ID'] !== state.review && !linkedList(i).includes(state.review)) return false;
+      if (state.status && i.Status !== state.status) return false;
+      if (state.source && i.Source !== state.source) return false;
+      if (state.consensus && i.consensus !== state.consensus) return false;
+      if (q && ![i['Issue ID'], i['Manual title'], i['Page / clause'], i['Finding / comment'], i['Raised by'], i['Proposed action']].join(' ').toLowerCase().includes(q)) return false;
+      return true;
+    }).sort((a, b) => String(b.Created).localeCompare(String(a.Created)));
+  }
+
+  function renderStats() {
+    const c = MR2App.data.cards;
+    document.getElementById('stats').innerHTML = [['Manuals', c.manuals], ['Issues raised', c.all], ['Open', c.open], ['Resolved / verified', c.resolved]]
+      .map(x => '<div class="stat"><b>' + x[1] + '</b><span>' + x[0] + '</span></div>').join('');
+  }
+
+  function renderTable() {
+    renderStats();
+    const list = filtered();
+    document.getElementById('count').textContent = list.length + ' of ' + MR2App.data.issues.length + ' issues';
+    document.getElementById('rows').innerHTML = list.length ? list.map(i => {
+      const t = i.tally || {};
+      return '<tr class="click" data-id="' + E(i['Issue ID']) + '" tabindex="0" role="button" aria-label="Open issue ' + E(i['Issue ID']) + '">' +
+        '<td><strong>' + E(i['Issue ID']) + '</strong><br><span class="muted small">' + E(MR2App.fmtDate(i.Created)) + '</span></td>' +
+        '<td>' + E(i['Manual title']) + '</td><td>' + E(i['Page / clause']) + '</td>' +
+        '<td>' + E(excerpt(i['Finding / comment'], 140)) + '</td><td>' + E(i['Raised by']) + '</td>' +
+        '<td>' + MR2App.badge(i.Status) + '</td><td>' + MR2App.badge(i.consensus) + '</td>' +
+        '<td class="small">' + (t.Agree || 0) + ' / ' + (t.Disagree || 0) + ' / ' + (t['Needs discussion'] || 0) + '</td>' +
+        '<td>' + (i['Discussion count'] || (i.discussion || []).length || 0) + '</td></tr>';
+    }).join('') : '<tr><td colspan="9"><div class="empty">No issues match these filters yet.</div></td></tr>';
+  }
+
+  /* ---------- export & report ---------- */
+  function exportCsv() {
+    const cols = ['Issue ID', 'Review ID', 'Manual title', 'Draft version', 'Page / clause', 'Finding / comment', 'Proposed action', 'Source', 'Raised by', 'Stakeholder group', 'Created', 'Status', 'Consensus', 'Agree count', 'Disagree count', 'Discussion count', 'Proponent disposition', 'Proponent reason', 'Revised provision', 'Assigned owner', 'Due date', 'Verified by', 'Chair decision', 'Chair date'];
+    const cell = v => { let s = String(v == null ? '' : v); if (/^[=+\-@]/.test(s)) s = "'" + s; return '"' + s.replace(/"/g, '""') + '"'; };
+    const csv = '﻿' + [cols.map(cell).join(',')].concat(filtered().map(i => cols.map(c => cell(i[c])).join(','))).join('\r\n');
+    MR2App.download('manual-review-issues-' + new Date().toISOString().slice(0, 10) + '.csv', csv);
+  }
+  async function makeReport() {
+    const r = await MR2App.api('report', {reviewId: state.review || ''});
+    MR2App.modal('<h2>Report ready</h2><p>' + E(r.name) + '</p><div class="btn-row"><a class="btn btn-primary" target="_blank" rel="noopener" href="' + E(r.docUrl) + '">Open Google Doc</a><a class="btn" target="_blank" rel="noopener" href="' + E(r.pdfUrl) + '">Open PDF</a></div><p class="muted small" style="margin-top:12px">Files are saved in the configured report folder (or the owner’s Drive).</p>');
+  }
+
+  /* ---------- issue detail modal ---------- */
+  function row(label, val) { return val ? '<div class="field"><label>' + E(label) + '</label><div class="pre">' + E(val) + '</div></div>' : ''; }
+
+  function threadHtml(msgs) {
+    const ids = new Set(msgs.map(m => m['Comment ID']));
+    const kids = {};
+    msgs.forEach(m => { const p = m['Parent ID'] && ids.has(m['Parent ID']) ? m['Parent ID'] : ''; (kids[p] = kids[p] || []).push(m); });
+    Object.values(kids).forEach(a => a.sort((x, y) => String(x.Created).localeCompare(String(y.Created))));
+    const draw = (parent, depth) => (kids[parent] || []).map(m =>
+      '<div class="msg' + (depth ? ' reply' : '') + '" style="margin-left:' + Math.min(depth, 3) * 22 + 'px"><div class="msg-head"><span><strong>' + E(m.Author) + '</strong> · ' + E(MR2App.roleLabel(m.Role)) + '</span><span>' + E(MR2App.fmtDate(m.Created, true)) + '</span></div>' +
+      '<div class="msg-body">' + E(m.Message) + '</div>' +
+      '<div style="margin-top:6px"><button class="btn btn-ghost btn-sm" data-reply="' + E(m['Comment ID']) + '" data-who="' + E(m.Author) + '">Reply</button></div></div>' + draw(m['Comment ID'], depth + 1)).join('');
+    return draw('', 0);
+  }
+
+  function openIssue(id) {
+    const i = byId(id);
+    if (!i) { MR2App.toast('Issue not found.', 'error'); return; }
+    if (modalRef) { const m = modalRef; modalRef = null; m.close(); }
+    openId = id;
+    const t = i.tally || {}, total = (t.Agree || 0) + (t.Disagree || 0) + (t['Needs discussion'] || 0), pct = n => total ? Math.round(n * 100 / total) : 0;
+    const archived = i.Status === 'Archived', linked = linkedList(i);
+    const msgs = i.discussion || [];
+    const replyWho = replyTo ? (msgs.find(m => m['Comment ID'] === replyTo) || {}).Author : '';
+    let h = '<h2>' + E(i['Issue ID']) + ' ' + MR2App.badge(i.Status) + ' ' + MR2App.badge(i.consensus) + '</h2>' +
+      '<p class="muted">' + E(i['Manual title']) + ' · ' + E(i['Review ID']) + (i['Draft version'] ? ' · ' + E(i['Draft version']) : '') + '</p>' +
+      '<div class="grid cols-2"><div>' +
+      row('Page / clause', i['Page / clause']) + row('Finding / comment', i['Finding / comment']) + row('Proposed action', i['Proposed action']) +
+      '<div class="field"><label>Raised by</label>' + E(i['Raised by']) + (i['Stakeholder group'] ? ' · ' + E(i['Stakeholder group']) : '') + '<br><span class="muted small">' + E(i.Source) + ' · ' + E(MR2App.fmtDate(i.Created, true)) + '</span></div>' +
+      '<div class="field"><label>Also affects</label>' + (linked.length ? linked.map(l => { const m = MR2App.data.manuals.find(x => x['Review ID'] === l); return '<div>' + E(m ? m['Manual title'] : l) + ' <span class="muted small">(' + E(l) + ')</span></div>'; }).join('') : '<span class="muted">No other manuals linked.</span>') + '</div>' +
+      '</div><div>' +
+      '<div class="card flat"><h3>Proponent response</h3>' +
+        (i['Proponent disposition'] ? '<p>' + MR2App.badge(i['Proponent disposition']) + '</p>' + row('Reason', i['Proponent reason']) + row('Revised provision', i['Revised provision']) + row('Assigned owner', i['Assigned owner']) + row('Due date', MR2App.fmtDate(i['Due date']))
+          : '<p class="muted">No response from the proponent office yet.</p>') + '</div>' +
+      '<div class="card flat"><h3>Review &amp; decision</h3>' + row('Verified by (ITWG)', i['Verified by']) + row('Chair decision', i['Chair decision']) + row('Chair date', MR2App.fmtDate(i['Chair date'])) +
+        (!i['Verified by'] && !i['Chair decision'] ? '<p class="muted">Not yet verified or decided.</p>' : '') + '</div>' +
+      '<div class="card flat"><h3>ITWG votes</h3>' +
+        '<div class="vote-bar" role="img" aria-label="' + (t.Agree || 0) + ' agree, ' + (t.Disagree || 0) + ' disagree, ' + (t['Needs discussion'] || 0) + ' need discussion"><i class="a" style="width:' + pct(t.Agree || 0) + '%"></i><i class="d" style="width:' + pct(t.Disagree || 0) + '%"></i><i class="n" style="width:' + pct(t['Needs discussion'] || 0) + '%"></i></div>' +
+        '<p class="small" style="margin-top:6px">Agree ' + (t.Agree || 0) + ' · Disagree ' + (t.Disagree || 0) + ' · Needs discussion ' + (t['Needs discussion'] || 0) + ' <span class="muted">(of ' + (i.eligible || 0) + ' reviewers)</span></p>' +
+        (isVoter() && !archived ? '<div class="btn-row" role="group" aria-label="Your vote">' + ['Agree', 'Disagree', 'Needs discussion'].map(v => '<button class="btn btn-sm ' + (i.myVote === v ? 'btn-primary' : '') + '" data-vote="' + v + '" aria-pressed="' + (i.myVote === v) + '">' + v + '</button>').join('') + '</div>' + (i.myVote ? '<p class="small muted" style="margin-top:6px">Your vote: ' + E(i.myVote) + '</p>' : '') : '') +
+      '</div></div></div>';
+
+    if (canLink() && !archived) {
+      h += '<details class="card flat"><summary><strong>Linked manuals</strong> <span class="muted small">— mark other manuals affected by this issue</span></summary><div style="margin-top:10px">' +
+        MR2App.data.manuals.filter(m => m['Review ID'] !== i['Review ID']).map(m => '<label class="check"><input type="checkbox" name="link" value="' + E(m['Review ID']) + '"' + (linked.includes(m['Review ID']) ? ' checked' : '') + '> ' + E(m['Manual title']) + ' <span class="muted small">(' + E(m['Review ID']) + ')</span></label>').join('') +
+        '<button class="btn btn-primary btn-sm" id="save-links">Save linked manuals</button></div></details>';
+    }
+
+    h += '<hr><h3>Discussion (' + msgs.length + ')</h3><div class="thread" id="thread">' + (msgs.length ? threadHtml(msgs) : '<div class="empty">No messages yet. Start the discussion.</div>') + '</div>';
+    if (!archived) {
+      h += '<form id="post-form" style="margin-top:14px"><div class="field"><label for="msg">' + (replyTo ? 'Reply to ' + E(replyWho || 'message') + ' <button type="button" class="btn btn-ghost btn-sm" id="cancel-reply">Cancel reply</button>' : 'Add to the discussion') + '</label>' +
+        '<textarea id="msg" maxlength="4000" required placeholder="Share your view or question…"></textarea><span class="hint">Please avoid sensitive personal information. Messages may be visible to other participants.</span></div>' +
+        '<button class="btn btn-primary" type="submit">Post message</button></form>';
+    } else h += '<p class="muted">This issue is archived and closed for discussion.</p>';
+
+    const mdl = MR2App.modal(h, {wide: true, onClose: () => { if (!modalRef || modalRef === mdl) { modalRef = null; openId = null; replyTo = ''; } }});
+    modalRef = mdl;
+    const el = mdl.el;
+
+    el.addEventListener('click', async e => {
+      const rb = e.target.closest('[data-reply]');
+      if (rb) { replyTo = rb.dataset.reply; openIssue(id); setTimeout(() => { const m = document.getElementById('msg'); if (m) m.focus(); }, 30); return; }
+      if (e.target.id === 'cancel-reply') { replyTo = ''; openIssue(id); return; }
+      const vb = e.target.closest('[data-vote]');
+      if (vb) { const r = await MR2App.busy(vb, () => MR2App.act('vote', {issueId: id, vote: vb.dataset.vote})); if (r) { renderTable(); openIssue(id); } return; }
+      if (e.target.id === 'save-links') {
+        const ids = Array.from(el.querySelectorAll('input[name=link]:checked')).map(c => c.value);
+        const r = await MR2App.busy(e.target, () => MR2App.act('linkManuals', {issueId: id, reviewIds: ids}));
+        if (r) { MR2App.toast('Linked manuals saved.', 'success'); renderTable(); openIssue(id); }
+      }
+    });
+    const form = el.querySelector('#post-form');
+    if (form) form.addEventListener('submit', async e => {
+      e.preventDefault();
+      const msg = el.querySelector('#msg').value.trim(); if (!msg) { MR2App.toast('Write a message first.', 'error'); return; }
+      const r = await MR2App.busy(form.querySelector('button[type=submit]'), () => MR2App.act('postDiscussion', {issueId: id, message: msg, parentId: replyTo}));
+      if (r) { replyTo = ''; MR2App.toast('Message posted.', 'success'); renderTable(); openIssue(id); }
+    });
+    // keep the URL shareable
+    try { const u = new URL(location.href); u.searchParams.set('issue', id); history.replaceState(null, '', u); } catch (x) {}
+  }
+
+  buildShell();
+  renderTable();
+  const want = MR2App.qs('issue');
+  if (want) { if (byId(want)) openIssue(want); else MR2App.toast('Issue ' + want + ' was not found.', 'error'); }
+})();
+</script>
+</body>
+</html>

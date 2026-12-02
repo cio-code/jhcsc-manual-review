@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Home | JHCSC Manual Review</title>
+<link rel="stylesheet" href="assets/css/style.css">
+</head>
+<body>
+<div id="app-header"></div>
+<main id="main" class="container"></main>
+<div id="app-footer"></div>
+<script src="assets/js/config.js"></script>
+<script src="assets/js/app.js"></script>
+<script>
+(async function () {
+  const d = await MR2App.mount({page: 'home'}), esc = MR2App.esc, c = d.cards, r = d.role;
+  const todo = {
+    STAKEHOLDER: [['Browse the manuals', 'library.html'], ['Submit a comment', 'submit.html'], ['See what others raised', 'issues.html']],
+    PROPONENT: [['Respond to comments', 'workspace.html'], ['Read the manuals', 'library.html']],
+    ITWG: [['Vote on comments and verify responses', 'workspace.html'], ['Browse all issues', 'issues.html']],
+    CHAIR: [['Approve resolved issues', 'workspace.html'], ['Review reviewer-access requests', 'admin.html']],
+    ADMIN: [['Open the admin console', 'admin.html'], ['Watch the work queues', 'workspace.html']]
+  }[r];
+  const mine = d.manuals.map(m => {
+    const iss = d.issues.filter(i => i['Review ID'] === m['Review ID'] || String(i['Linked Review IDs']).split(',').map(x => x.trim()).includes(m['Review ID']));
+    return {m, total: iss.length, open: iss.filter(i => i.Status !== 'Archived').length};
+  });
+  document.getElementById('main').innerHTML =
+    '<div class="page-head"><h1>Welcome' + (d.name ? ', ' + esc(d.name) : '') + '</h1><p>' + esc(d.cycleName) + (d.cycleDates ? ' · ' + esc(d.cycleDates) : '') + '</p></div>' +
+    '<div class="grid cols-4" style="margin-bottom:18px">' +
+      '<div class="stat"><b>' + c.manuals + '</b><span>Manuals</span></div>' +
+      '<div class="stat"><b>' + c.all + '</b><span>Comments &amp; issues</span></div>' +
+      '<div class="stat"><b>' + c.open + '</b><span>Open</span></div>' +
+      '<div class="stat"><b>' + c.archived + '</b><span>Archived (closed)</span></div></div>' +
+    '<div class="grid cols-2"><div class="card"><h2>What would you like to do?</h2><div class="btn-row" style="flex-direction:column;align-items:stretch">' +
+      todo.map((t, i) => '<a class="btn ' + (i ? '' : 'btn-primary') + '" href="' + t[1] + '">' + esc(t[0]) + '</a>').join('') + '</div></div>' +
+    '<div class="card"><h2>Manuals under review</h2>' +
+      (mine.length ? '<div class="table-wrap"><table class="table"><thead><tr><th>Manual</th><th>Issues</th><th>Open</th></tr></thead><tbody>' +
+        mine.map(x => '<tr class="click" onclick="location.href=\'issues.html?review=' + encodeURIComponent(x.m['Review ID']) + '\'"><td>' + esc(x.m['Manual title']) + '<br><small class="muted">' + esc(x.m['Review ID']) + '</small></td><td>' + x.total + '</td><td>' + x.open + '</td></tr>').join('') +
+        '</tbody></table></div>' : '<div class="empty">No manuals yet. ' + (['ITWG', 'ADMIN'].includes(r) ? 'Use “Sync from Drive” in the Manual library.' : 'Please check back soon.') + '</div>') +
+    '</div></div>';
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Welcome | JHCSC Manual Review — Stakeholder Consultation</title>
+<link rel="stylesheet" href="assets/css/style.css">
+</head>
+<body>
+<section class="hero">
+  <div class="container">
+    <div class="brand-mark">JH</div>
+    <h1>Manual Review — Stakeholder Consultation</h1>
+    <p>J.H. Cerilles State College · Second Batch of Manuals. Read the draft manuals, share your comments, and follow how each one is answered. Anyone can comment — no account needed.</p>
+  </div>
+</section>
+
+<main class="container role-grid" id="main">
+  <div id="expired" class="notice hidden">Your session ended. Please choose your role again to continue.</div>
+
+  <div class="grid auto" id="roles" role="radiogroup" aria-label="Choose your role">
+    <button class="role-card" data-role="STAKEHOLDER" role="radio"><h3>Stakeholder</h3><p>Students, faculty, staff, alumni, partners. Read manuals and submit comments. No code needed.</p></button>
+    <button class="role-card" data-role="PROPONENT" role="radio"><h3>Proponent office</h3><p>Respond to comments and record how each is handled.</p></button>
+    <button class="role-card" data-role="ITWG" role="radio"><h3>ITWG reviewer</h3><p>Vote on comments, verify responses, sync manuals.</p></button>
+    <button class="role-card" data-role="CHAIR" role="radio"><h3>ITWG Chair</h3><p>Approve and archive issues, review reviewer-access requests.</p></button>
+    <button class="role-card" data-role="ADMIN" role="radio"><h3>Administrator</h3><p>Settings, reviewer assignments, ERP handoff and reports.</p></button>
+  </div>
+
+  <form class="card" id="entry" style="margin-top:18px" autocomplete="off">
+    <h2 id="entry-title">Continue as Stakeholder</h2>
+    <div class="row">
+      <div class="field"><label for="name">Your name <span class="hint" id="name-hint">Optional. Shown beside your comments unless you submit anonymously.</span></label><input id="name" type="text" maxlength="100"></div>
+      <div class="field" id="email-field"><label for="email">Email <span class="hint" id="email-hint">Optional.</span></label><input id="email" type="email" maxlength="160"></div>
+    </div>
+    <div class="field hidden" id="code-field"><label for="code">Access code <span class="hint">Given to you by the system administrator or the ITWG Chair.</span></label><input id="code" type="password" autocomplete="off"></div>
+    <div class="btn-row"><button class="btn btn-primary" id="go" type="submit">Continue</button><a class="btn" href="#how">How it works</a></div>
+  </form>
+
+  <div class="card" id="how" style="margin-top:18px">
+    <h2>How the consultation works</h2>
+    <ol class="steps">
+      <li><div><strong>Read</strong> — open any draft manual from the library.</div></li>
+      <li><div><strong>Comment</strong> — point to the page or clause and tell us what to change and why.</div></li>
+      <li><div><strong>Review</strong> — ITWG reviewers discuss and vote; the proponent office responds with a reason.</div></li>
+      <li><div><strong>Decide</strong> — the ITWG Chair approves, and the final draft goes to the ERP.</div></li>
+    </ol>
+    <p class="muted small" style="margin-top:14px">Please do not include sensitive personal information in public comments. Comments may be visible to other consultation participants.</p>
+  </div>
+</main>
+
+<script src="assets/js/config.js"></script>
+<script src="assets/js/app.js"></script>
+<script>
+(function () {
+  const $ = id => document.getElementById(id);
+  let role = 'STAKEHOLDER';
+  if (new URLSearchParams(location.search).get('expired')) $('expired').classList.remove('hidden');
+
+  function pick(r) {
+    role = r;
+    document.querySelectorAll('.role-card').forEach(b => { const on = b.dataset.role === r; b.classList.toggle('selected', on); b.setAttribute('aria-checked', on); });
+    const priv = r !== 'STAKEHOLDER';
+    $('entry-title').textContent = 'Continue as ' + MR2App.roleLabel(r);
+    $('code-field').classList.toggle('hidden', !priv);
+    $('name-hint').textContent = priv ? 'Required.' : 'Optional. Shown beside your comments unless you submit anonymously.';
+    $('email-hint').textContent = (r === 'ITWG' || r === 'CHAIR') ? 'Required. Must match your reviewer assignment so your vote counts.' : 'Optional.';
+    $('name').required = priv; $('email').required = (r === 'ITWG' || r === 'CHAIR'); $('code').required = priv;
+  }
+  document.querySelectorAll('.role-card').forEach(b => b.onclick = () => pick(b.dataset.role));
+  pick('STAKEHOLDER');
+
+  $('entry').onsubmit = async e => {
+    e.preventDefault();
+    const out = await MR2App.busy($('go'), () => MR2App.api('enter', {role, code: $('code').value, name: $('name').value, email: $('email').value}, {noAuth: true}));
+    if (!out) return;
+    MR2App.setSession(out.token, out.data);
+    const next = sessionStorage.getItem('mr2.next'); sessionStorage.removeItem('mr2.next');
+    location.href = next || 'home.html';
+  };
+})();
+</script>
+</body>
+</html>

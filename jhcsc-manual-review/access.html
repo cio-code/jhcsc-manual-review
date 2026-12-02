@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Become a reviewer | JHCSC Manual Review</title>
+<link rel="stylesheet" href="assets/css/style.css">
+</head>
+<body>
+<div id="app-header"></div>
+<main id="main" class="container"></main>
+<div id="app-footer"></div>
+<script src="assets/js/config.js"></script>
+<script src="assets/js/app.js"></script>
+<script>
+(async function () {
+  const A = window.MR2App;
+  const d = await A.mount({page: 'access'});
+  const main = document.getElementById('main');
+
+  if (d.role !== 'STAKEHOLDER') {
+    main.innerHTML = '<div class="card"><h1>Reviewer access</h1><p>You are signed in as <strong>' + A.esc(A.roleLabel(d.role)) +
+      '</strong>, so you do not need to request reviewer access. This page is for stakeholders who want to help the ITWG review specific manuals.</p>' +
+      '<a class="btn btn-primary" href="library.html">Go to the manual library</a></div>';
+    return;
+  }
+
+  main.innerHTML =
+    '<div class="page-head"><h1>Become a reviewer</h1><p>Ask the ITWG Chair to add you as a reviewer for one or more manuals.</p></div>' +
+    '<div class="notice info"><strong>How it works.</strong> The Chair reviews every request. If you are approved, you are added to the reviewer list for the manuals you chose, ' +
+    'and the Chair will share the ITWG access code with you separately. You can keep commenting as a stakeholder while you wait.</div>' +
+    '<div id="result"></div>' +
+    '<form class="card" id="f" novalidate>' +
+    '<div class="row"><div class="field"><label for="name">Full name</label><input type="text" id="name" maxlength="100" required value="' + A.esc(d.name || '') + '"></div>' +
+    '<div class="field"><label for="email">Email address</label><input type="email" id="email" maxlength="160" required value="' + A.esc(d.email || '') + '"></div></div>' +
+    '<fieldset class="field" style="border:0;padding:0"><legend style="font-weight:600;margin-bottom:5px">Manuals you are willing to review</legend>' +
+    (d.manuals.length ? d.manuals.map(m => '<label class="check"><input type="checkbox" name="rid" value="' + A.esc(m['Review ID']) + '"> <span>' + A.esc(m['Manual title']) + ' <span class="muted small">(' + A.esc(m['Review ID']) + ')</span></span></label>').join('') : '<p class="muted">No manuals are available yet.</p>') +
+    '</fieldset>' +
+    '<div class="field"><label for="reason">Why do you want to review these? <span class="hint">Your role, expertise or interest (optional, up to 1,500 characters)</span></label><textarea id="reason" maxlength="1500"></textarea></div>' +
+    '<button type="submit" class="btn btn-primary" id="go">Send request</button></form>';
+
+  document.getElementById('f').addEventListener('submit', async e => {
+    e.preventDefault();
+    const btn = document.getElementById('go');
+    const r = await A.busy(btn, () => A.api('requestAccess', {
+      name: document.getElementById('name').value, email: document.getElementById('email').value,
+      reviewIds: A.$$('input[name=rid]:checked').map(x => x.value), reason: document.getElementById('reason').value
+    }));
+    if (r) {
+      document.getElementById('result').innerHTML = '<div class="notice"><strong>Request sent.</strong> ' + A.esc(r.message) + ' <span class="muted small">Reference: ' + A.esc(r.requestId) + '</span></div>';
+      document.getElementById('f').reset();
+      window.scrollTo(0, 0);
+    }
+  });
+})();
+</script>
+</body>
+</html>
