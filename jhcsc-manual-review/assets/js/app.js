@@ -113,7 +113,7 @@
     drawShell(active) {
       const d = MR2App.data, hdr = document.getElementById('app-header'), ftr = document.getElementById('app-footer');
       if (hdr) {
-        const logo = d.logoUrl ? '<img class="brand-logo" src="' + MR2App.esc(MR2App.driveImg(d.logoUrl)) + '" alt="" onerror="this.remove()">' : '<div class="brand-mark">JH</div>';
+        const logo = '<img class="brand-logo" src="' + MR2App.esc(d.logoUrl ? MR2App.driveImg(d.logoUrl) : 'assets/logo.png') + '" alt="College seal" onerror="this.onerror=null;this.src=\'assets/logo.png\'">';
         hdr.innerHTML = '<header class="site-header"><div class="container header-row">' +
           '<a class="brand" href="home.html">' + logo + '<span><strong>' + MR2App.esc(d.school) + '</strong><small>Manual Review · Stakeholder Consultation</small></span></a>' +
           '<div class="who"><span class="who-name">' + MR2App.esc(d.name || 'Guest') + '</span>' + MR2App.badge(MR2App.roleLabel(d.role), 'role-' + d.role.toLowerCase()) +
